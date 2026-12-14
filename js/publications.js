@@ -13,9 +13,7 @@
   if (!pubDynamic) return;
 
   async function apiFetch(url) {
-    const separator = url.includes('?') ? '&' : '?';
-    const cacheBustUrl = `${url}${separator}_=${Date.now()}`;
-    const res = await fetch(cacheBustUrl, { cache: 'no-store' });
+    const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) throw new Error(`OpenAlex HTTP ${res.status} — ${url}`);
     return res.json();
   }
