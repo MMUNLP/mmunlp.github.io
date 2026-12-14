@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const MMU_ROR = '04ycbcn43';
+  const MMU_ROR = '02hstj355';
   const MAILTO = 'nlp@mmu.ac.uk';
   const MAX_PUBS = 20;
   const BASE = 'https://api.openalex.org';
@@ -13,7 +13,9 @@
   if (!pubDynamic) return;
 
   async function apiFetch(url) {
-    const res = await fetch(url);
+    const separator = url.includes('?') ? '&' : '?';
+    const cacheBustUrl = `${url}${separator}_=${Date.now()}`;
+    const res = await fetch(cacheBustUrl, { cache: 'no-store' });
     if (!res.ok) throw new Error(`OpenAlex HTTP ${res.status} — ${url}`);
     return res.json();
   }
