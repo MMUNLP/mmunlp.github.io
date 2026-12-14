@@ -5,13 +5,14 @@
   const MMU_ROR = '02hstj355';
   const MAILTO = 'nlp@mmu.ac.uk';
   const MAX_PUBS = 100;
-  const PUBS_PER_PAGE = 15;
+  const PUBS_PER_PAGE = 5;
   const BASE = 'https://api.openalex.org';
   const SKIP_TYPES = new Set(['dataset', 'paratext']);
 
   const pubDynamic = document.getElementById('pubDynamic');
   let publicationWorks = [];
   let currentPage = 1;
+  let publicationQuery = '';
   if (!pubDynamic) return;
 
   async function apiFetch(url) {
@@ -90,14 +91,36 @@
     return exactMatches[0]?.id || null;
   }
 
-  function filterWorksByResolvedAuthors(works, resolvedAuthors) {
+  function filterWorksByResolvedAuthors(works, resolvedAuthors, authorsWithAmbiguity = new Map()) {
     const allowed = new Set((resolvedAuthors || []).map(r => r.id));
+    const mmuRor = `https://ror.org/${MMU_ROR}`;
     return (works || []).filter(work => {
+      if (work.scholar_only) return true;
       const authorships = Array.isArray(work?.authorships) ? work.authorships : [];
-      const matchedAuthorIds = authorships
-        .map(a => a?.author?.id)
-        .filter(id => allowed.has(id));
-      return matchedAuthorIds.length > 0;
+      for (const authorship of authorships) {
+        const authorId = authorship?.author?.id;
+        if (!allowed.has(authorId)) continue;
+
+        const ambiguity = authorsWithAmbiguity.get(authorId);
+        if (!ambiguity) return true;
+
+        const orcids = [
+          authorship?.author?.orcid,
+          ...(authorship?.author?.observed_orcids || []),
+        ]
+          .filter(Boolean)
+          .map(orcid => orcid.replace('https://orcid.org/', '').trim());
+        if (ambiguity.orcid && orcids.includes(ambiguity.orcid)) return true;
+
+        const institutions = Array.isArray(authorship?.institutions)
+          ? authorship.institutions
+          : [];
+        if (institutions.some(inst =>
+          inst?.ror === mmuRor ||
+          String(inst?.display_name || '').toLowerCase().includes('manchester metropolitan')
+        )) return true;
+      }
+      return false;
     });
   }
 
@@ -140,6 +163,57 @@
 
       return true;
     });
+  }
+
+  function shuffle(items) {
+    const shuffled = [...items];
+    for (let i = shuffled.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    return shuffled;
+  }
+
+  function workMemberName(work) {
+    if (work.scholar_author) return work.scholar_author;
+    const matched = (work.authorships || [])
+      .map(authorship => authorship.author?.display_name)
+      .find(name => GROUP_AUTHORS.some(author => normalizeName(author.name) === normalizeName(name)));
+    return matched || '';
+  }
+
+  function mixWorksWithEqualDates(works) {
+    const dateGroups = new Map();
+    works.forEach(work => {
+      const date = work.publication_date || `${work.publication_year || ''}`;
+      if (!dateGroups.has(date)) dateGroups.set(date, []);
+      dateGroups.get(date).push(work);
+    });
+
+    const mixed = [];
+    [...dateGroups.entries()]
+      .sort(([dateA], [dateB]) => String(dateB).localeCompare(String(dateA)))
+      .forEach(([, dateWorks]) => {
+        const memberGroups = new Map();
+        shuffle(dateWorks).forEach(work => {
+          const member = workMemberName(work) || 'Other';
+          if (!memberGroups.has(member)) memberGroups.set(member, []);
+          memberGroups.get(member).push(work);
+        });
+
+        const queues = shuffle([...memberGroups.values()]);
+        let remaining = true;
+        while (remaining) {
+          remaining = false;
+          queues.forEach(queue => {
+            if (queue.length) {
+              mixed.push(queue.shift());
+              remaining = true;
+            }
+          });
+        }
+      });
+    return mixed;
   }
 
   async function resolveAuthorId(author) {
@@ -226,24 +300,109 @@
     }
   }
 
+  async function fetchScholarWorks() {
+    try {
+      const data = await apiFetch('./data/scholar-publications.json');
+      return (data.works || []).map(work => {
+        const authorNames = String(work.authors || '')
+          .split(/,| and /i)
+          .map(name => name.trim())
+          .filter(name => name && name !== '...');
+        if (!authorNames.length && work.scholar_author) authorNames.push(work.scholar_author);
+
+        return {
+          id: work.scholar_url || '',
+          title: work.title,
+          publication_year: work.publication_year,
+          publication_date: work.publication_year ? `${work.publication_year}-12-31` : '',
+          primary_location: {
+            source: {
+              display_name: work.venue,
+            },
+          },
+          authorships: authorNames.map(name => ({
+            author: {
+              display_name: name,
+            },
+          })),
+          scholar_url: work.scholar_url,
+          scholar_author: work.scholar_author,
+          scholar_author_id: work.scholar_author_id,
+          type: 'article',
+          scholar_only: true,
+        };
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function attachPublicationSearch() {
+    const searchInput = pubDynamic.querySelector('.pub-search');
+    if (!searchInput) return;
+    searchInput.addEventListener('input', () => {
+      publicationQuery = searchInput.value;
+      currentPage = 1;
+      renderWorks(publicationWorks);
+      const refreshedInput = pubDynamic.querySelector('.pub-search');
+      if (refreshedInput) {
+        refreshedInput.focus();
+        const cursor = refreshedInput.value.length;
+        refreshedInput.setSelectionRange(cursor, cursor);
+      }
+    });
+  }
+
   function renderWorks(works) {
     if (!works.length) {
       pubDynamic.innerHTML = '<p class="pub-empty">No publications could be loaded at this time.</p>';
       return;
     }
 
-    const pageCount = Math.ceil(works.length / PUBS_PER_PAGE);
+    const normalizedQuery = publicationQuery.trim().toLowerCase();
+    const filteredWorks = normalizedQuery
+      ? works.filter(work => {
+        const authors = (work.authorships || [])
+          .map(authorship => authorship.author?.display_name || '')
+          .join(' ');
+        const venue = work.primary_location?.source?.display_name || '';
+        const searchableText = [
+          work.title,
+          authors,
+          venue,
+          work.publication_year,
+          work.doi,
+        ].filter(Boolean).join(' ').toLowerCase();
+        return searchableText.includes(normalizedQuery);
+      })
+      : works;
+
+    if (!filteredWorks.length) {
+      pubDynamic.innerHTML = `
+        <div class="pub-toolbar">
+          <nav class="pub-pagination pub-pagination-empty" aria-label="Publication pages"></nav>
+          <input class="pub-search" type="search" placeholder="Search publications..." value="${esc(publicationQuery)}" aria-label="Search publications">
+        </div>
+        <p class="pub-empty">No publications match "${esc(publicationQuery)}".</p>
+      `;
+      attachPublicationSearch();
+      return;
+    }
+
+    const pageCount = Math.ceil(filteredWorks.length / PUBS_PER_PAGE);
     currentPage = Math.min(Math.max(currentPage, 1), pageCount);
     const start = (currentPage - 1) * PUBS_PER_PAGE;
-    const pageWorks = works.slice(start, start + PUBS_PER_PAGE);
+    const pageWorks = filteredWorks.slice(start, start + PUBS_PER_PAGE);
 
     const html = pageWorks.map(w => {
       const year = w.publication_year || '—';
       const title = w.title || 'Untitled';
 
       const all = w.authorships || [];
-      const shown = all.slice(0, 6).map(a => a.author?.display_name || '').filter(Boolean);
-      const authors = shown.length < all.length ? `${shown.join(', ')} et al.` : shown.join(', ');
+      const authors = all
+        .map(a => a.author?.display_name || '')
+        .filter(Boolean)
+        .join(', ');
       const venue = w.primary_location?.source?.display_name || '';
 
       const links = [];
@@ -251,7 +410,12 @@
       if (doi) links.push(`<a href="https://doi.org/${doi}" class="pub-link" target="_blank" rel="noopener noreferrer">DOI</a>`);
       const oaUrl = w.open_access?.oa_url;
       if (oaUrl) links.push(`<a href="${esc(oaUrl)}" class="pub-link" target="_blank" rel="noopener noreferrer">PDF</a>`);
-      if (title !== 'Untitled') {
+      if (w.scholar_url) {
+        links.push(`<a href="${esc(w.scholar_url)}" class="pub-link" target="_blank" rel="noopener noreferrer">Google Scholar</a>`);
+        if (w.scholar_author_id) {
+          links.push(`<a href="https://scholar.google.com/citations?user=${encodeURIComponent(w.scholar_author_id)}&hl=en" class="pub-link" target="_blank" rel="noopener noreferrer">${esc(w.scholar_author)} Profile</a>`);
+        }
+      } else if (title !== 'Untitled') {
         const scholarQuery = encodeURIComponent(`"${title}"`);
         links.push(`<a href="https://scholar.google.com/scholar?q=${scholarQuery}" class="pub-link" target="_blank" rel="noopener noreferrer">Google Scholar</a>`);
       }
@@ -281,27 +445,46 @@
       `;
     }).join('');
 
-    const pageNumbers = Array.from({ length: pageCount }, (_, i) => i + 1)
-      .map(page => `
-        <button class="pub-page-btn${page === currentPage ? ' active' : ''}"
-                data-page="${page}"
-                aria-label="Go to publication page ${page}"
-                ${page === currentPage ? 'aria-current="page"' : ''}>
-          ${page}
-        </button>
-      `).join('');
+    let visiblePages;
+    if (pageCount <= 7) {
+      visiblePages = Array.from({ length: pageCount }, (_, i) => i + 1);
+    } else if (currentPage <= 3) {
+      visiblePages = [1, 2, 3, 'ellipsis', pageCount];
+    } else if (currentPage >= pageCount - 2) {
+      visiblePages = [1, 'ellipsis', pageCount - 2, pageCount - 1, pageCount];
+    } else {
+      visiblePages = [1, 'ellipsis', currentPage - 1, currentPage, currentPage + 1, 'ellipsis', pageCount];
+    }
+
+    const pageNumbers = visiblePages
+      .map(page => {
+        if (page === 'ellipsis') {
+          return '<span class="pub-page-ellipsis" aria-hidden="true">…</span>';
+        }
+        return `
+          <button class="pub-page-btn${page === currentPage ? ' active' : ''}"
+                  data-page="${page}"
+                  aria-label="Go to publication page ${page}"
+                  ${page === currentPage ? 'aria-current="page"' : ''}>
+            ${page}
+          </button>`;
+      }).join('');
 
     pubDynamic.innerHTML = `
+      <div class="pub-toolbar">
+        ${pageCount > 1 ? `
+          <nav class="pub-pagination" aria-label="Publication pages">
+            <button class="pub-page-btn" data-page="prev" ${currentPage === 1 ? 'disabled' : ''}>Previous</button>
+            ${pageNumbers}
+            <button class="pub-page-btn" data-page="next" ${currentPage === pageCount ? 'disabled' : ''}>Next</button>
+          </nav>
+        ` : '<nav class="pub-pagination pub-pagination-empty" aria-label="Publication pages"></nav>'}
+        <input class="pub-search" type="search" placeholder="Search publications..." value="${esc(publicationQuery)}" aria-label="Search publications">
+      </div>
       <div class="pub-list">${html}</div>
-      ${pageCount > 1 ? `
-        <nav class="pub-pagination" aria-label="Publication pages">
-          <button class="pub-page-btn" data-page="prev" ${currentPage === 1 ? 'disabled' : ''}>Previous</button>
-          ${pageNumbers}
-          <button class="pub-page-btn" data-page="next" ${currentPage === pageCount ? 'disabled' : ''}>Next</button>
-        </nav>
-      ` : ''}
     `;
 
+    attachPublicationSearch();
     pubDynamic.querySelectorAll('.pub-page-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         if (btn.disabled) return;
@@ -341,6 +524,7 @@
         ...resolvedAuthors
           .filter(r => r.author.orcid)
           .map(r => fetchOrcidWorks(r.orcid)),
+        fetchScholarWorks(),
       ]);
 
       const workLists = [combinedResult, ...authorResults]
@@ -348,16 +532,26 @@
         .map(result => result.value)
         .filter(Array.isArray);
       const mergedWorks = workLists.flat();
-      const works = filterWorksByResolvedAuthors(mergedWorks, resolvedAuthors);
+      const authorsWithAmbiguity = new Map(
+        resolvedAuthors
+          .filter(r => r.author.hasDisambiguationIssues)
+          .map(r => [r.id, { orcid: r.author.orcid }])
+      );
+      const works = filterWorksByResolvedAuthors(mergedWorks, resolvedAuthors, authorsWithAmbiguity);
       const dedupedWorks = dedupeWorks(works);
       if (!dedupedWorks.length) throw new Error('No publications returned');
 
-      dedupedWorks.sort((a, b) =>
-        String(b.publication_date || b.publication_year || '').localeCompare(
-          String(a.publication_date || a.publication_year || '')
-        )
-      );
-      publicationWorks = dedupedWorks.slice(0, MAX_PUBS);
+      dedupedWorks.sort((a, b) => {
+        const dateA = a.publication_date
+          ? new Date(`${a.publication_date}T00:00:00Z`).getTime()
+          : new Date(`${a.publication_year || 0}-01-01T00:00:00Z`).getTime();
+        const dateB = b.publication_date
+          ? new Date(`${b.publication_date}T00:00:00Z`).getTime()
+          : new Date(`${b.publication_year || 0}-01-01T00:00:00Z`).getTime();
+        return (Number.isFinite(dateB) ? dateB : 0) - (Number.isFinite(dateA) ? dateA : 0);
+      });
+      const mixedWorks = mixWorksWithEqualDates(dedupedWorks);
+      publicationWorks = mixedWorks.slice(0, MAX_PUBS);
       currentPage = 1;
       renderWorks(publicationWorks);
     } catch (err) {
