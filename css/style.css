@@ -565,32 +565,6 @@ img { max-width: 100%; display: block; }
 }
 
 /* ── Publications ────────────────────────────────────────────────── */
-.pub-filters {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 32px;
-}
-
-.filter-btn {
-  padding: 7px 18px;
-  border-radius: 100px;
-  border: 1.5px solid var(--border);
-  background: transparent;
-  color: var(--text-light);
-  font-size: .85rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all var(--transition);
-}
-
-.filter-btn.active,
-.filter-btn:hover {
-  background: var(--mmu-blue);
-  border-color: var(--mmu-blue);
-  color: #fff;
-}
-
 .pub-list {
   display: flex;
   flex-direction: column;
@@ -662,6 +636,41 @@ img { max-width: 100%; display: block; }
   background: var(--mmu-blue);
   border-color: var(--mmu-blue);
   color: #fff;
+}
+
+.pub-pagination {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 28px;
+}
+
+.pub-page-btn {
+  min-width: 38px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: .85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.pub-page-btn:hover:not(:disabled),
+.pub-page-btn.active {
+  background: var(--mmu-blue);
+  border-color: var(--mmu-blue);
+  color: #fff;
+}
+
+.pub-page-btn:disabled {
+  opacity: .45;
+  cursor: not-allowed;
 }
 
 /* ── News ────────────────────────────────────────────────────────── */

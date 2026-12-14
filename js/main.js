@@ -36,26 +36,6 @@
 
   window.addEventListener('scroll', onScroll, { passive: true });
 
-  /* ── Publication year filter ────────────────────────────── */
-  const filterBtns = document.querySelectorAll('.filter-btn');
-  const pubItems   = document.querySelectorAll('.pub-item[data-year]');
-
-  filterBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      filterBtns.forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-
-      const year = btn.dataset.year;
-
-      pubItems.forEach(item => {
-        if (year === 'all' || item.dataset.year === year) {
-          item.style.display = '';
-        } else {
-          item.style.display = 'none';
-        }
-      });
-    });
-  });
 
   /* ── Contact form (no-backend demo) ────────────────────── */
   const form = document.getElementById('contactForm');
